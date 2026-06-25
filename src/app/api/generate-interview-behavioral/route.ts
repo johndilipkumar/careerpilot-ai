@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { generateInterviewBehavioral } from "@/lib/nvidia";
-import { adminDb } from "@/lib/firebase-admin";
+import { getAdminDb } from "@/lib/firebase-admin";
 import { FieldValue } from "firebase-admin/firestore";
 import { normalizeFirestoreData } from "@/lib/normalize";
+
+export const dynamic = "force-dynamic";
 
 const RequestSchema = z.object({
   userId: z.string().min(1, "User ID is required"),
@@ -15,6 +17,14 @@ const RequestSchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    const adminDb = getAdminDb();
+    if (!adminDb) {
+      return NextResponse.json(
+        { error: "Firebase Admin unavailable" },
+        { status: 500 }
+      );
+    }
+
     const body = await req.json();
     const validationResult = RequestSchema.safeParse(body);
 

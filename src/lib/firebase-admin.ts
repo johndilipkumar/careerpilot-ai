@@ -16,7 +16,8 @@ export function customInitApp() {
     if (!privateKey) missingVars.push('FIREBASE_PRIVATE_KEY');
 
     if (missingVars.length > 0) {
-      throw new Error(`Firebase Admin missing credentials: The following environment variables are missing: ${missingVars.join(', ')}`);
+      console.warn(`Firebase Admin missing credentials: The following environment variables are missing: ${missingVars.join(', ')}`);
+      return false;
     }
 
     initializeApp({
@@ -27,9 +28,20 @@ export function customInitApp() {
       }),
     });
   }
+  return true;
 }
 
-customInitApp();
+export function getAdminDb() {
+  if (!customInitApp()) {
+    return null;
+  }
+  return getFirestore();
+}
 
-export const adminDb = getFirestore();
-export const adminAuth = getAuth();
+export function getAdminAuth() {
+  if (!customInitApp()) {
+    return null;
+  }
+  return getAuth();
+}
+
