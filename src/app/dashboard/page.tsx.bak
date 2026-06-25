@@ -1,0 +1,492 @@
+"use client";
+
+import React, { useEffect, useState, useCallback } from "react";
+import { useAuth } from "@/context/AuthContext";
+import { db } from "@/lib/firebase";
+import { collection, query, where, getDocs, addDoc, serverTimestamp } from "firebase/firestore";
+import Link from "next/link";
+import { 
+  Map, 
+  Target, 
+  BookOpen, 
+  Briefcase, 
+  ArrowRight,
+  Sparkles,
+  MessageSquare
+} from "lucide-react";
+
+// Types based on what we save in Firestore
+interface Roadmap {
+  id: string;
+  targetRole: string;
+  experienceLevel: string;
+  createdAt: unknown;
+  plan: {
+    overview: {
+      title: string;
+      description: string;
+    };
+  };
+}
+
+export default function DashboardOverview() {
+  console.log("Dashboard component rendered");
+
+  const { user } = useAuth();
+
+  console.log("User:", user);
+
+  const [loading, setLoading] = useState(true);
+  const [latestRoadmap, setLatestRoadmap] = useState<Roadmap | null>(null);
+
+  const [errorState, setErrorState] = useState<string | null>(null);
+
+  const [stats, setStats] = useState({
+    roadmaps: 0,
+    projects: 0,
+    learningPlans: 0,
+  });
+  
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [targetRole, setTargetRole] = useState("");
+  const [currentSkills, setCurrentSkills] = useState("");
+  const [experienceLevel, setExperienceLevel] = useState("Junior");
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState("");
+
+  const fetchDashboardData = useCallback(async () => {
+    console.log("Fetching dashboard...");
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+    setErrorState(null);
+    try {
+      // Fetch Latest Roadmap
+      const roadmapsRef = collection(db, "roadmaps");
+      const roadmapsQ = query(
+            roadmapsRef,
+  where("userId", "==", user.uid)
+    );
+      const roadmapsSnap = await getDocs(roadmapsQ);
+      
+      if (!roadmapsSnap.empty) {
+        const firstDoc = roadmapsSnap.docs[0];
+        setLatestRoadmap({ id: firstDoc.id, ...firstDoc.data() } as Roadmap);
+      }
+
+      // Fetch Stats
+      const projectsRef = collection(db, "projects");
+      const projectsQ = query(projectsRef, where("userId", "==", user.uid));
+      const projectsSnap = await getDocs(projectsQ);
+
+      const plansRef = collection(db, "learningPlans");
+      const plansQ = query(plansRef, where("userId", "==", user.uid));
+      const plansSnap = await getDocs(plansQ);
+
+      setStats({
+        roadmaps: roadmapsSnap.size,
+        projects: projectsSnap.size,
+        learningPlans: plansSnap.size
+      });
+
+    } catch (error) {
+      console.error("Dashboard Error:", error);
+      setErrorState(error instanceof Error ? error.message : "Failed to load dashboard data");
+    } finally {
+      setLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchDashboardData();
+  }, [fetchDashboardData]);
+
+  const handleGenerateRoadmap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    
+    setIsGenerating(true);
+    setGenerateError("");
+
+    try {
+      const response = await fetch("/api/generate-roadmap", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          userId: user.uid,
+          targetRole,
+          currentSkills: currentSkills.split(",").map(s => s.trim()).filter(Boolean),
+          experienceLevel
+        })
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || "Failed to generate roadmap");
+      }
+
+      const data = await response.json();
+      
+      // Save to Firestore
+      const roadmapData = {
+        userId: user.uid,
+        targetRole,
+        currentSkills: currentSkills.split(",").map(s => s.trim()).filter(Boolean),
+        experienceLevel,
+        plan: data.plan,
+        createdAt: serverTimestamp(),
+      };
+      await addDoc(collection(db, "roadmaps"), roadmapData);
+
+      // Generation successful
+      setIsModalOpen(false);
+      setTargetRole("");
+      setCurrentSkills("");
+      
+      // Refresh dashboard to show the new roadmap
+      await fetchDashboardData();
+
+    } catch (error) {
+      console.error("Generation error:", error);
+      setGenerateError(error instanceof Error ? error.message : "An unexpected error occurred.");
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex h-full min-h-[80vh] items-center justify-center p-8">
+        <div className="animate-pulse flex flex-col items-center">
+          <div className="h-12 w-12 rounded-full border-4 border-t-blue-600 border-blue-200 animate-spin mb-4"></div>
+          <p className="text-gray-500 font-medium">Loading dashboard...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (errorState) {
+    return (
+      <div className="flex h-full min-h-[80vh] items-center justify-center p-8">
+        <div className="bg-white p-8 rounded-xl shadow-sm border border-red-100 max-w-md w-full text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-100 mb-4">
+            <MessageSquare className="h-6 w-6 text-red-600" />
+          </div>
+          <h3 className="text-lg font-bold text-gray-900 mb-2">Failed to Load Dashboard</h3>
+          <p className="text-gray-500 mb-6">{errorState}</p>
+          <button 
+            onClick={() => { setLoading(true); fetchDashboardData(); }}
+            className="inline-flex items-center justify-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+          >
+            Try Again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="py-8 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto relative">
+      <div className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-gray-900 tracking-tight">Overview</h1>
+          <p className="mt-2 text-gray-600">Welcome back, {user?.email}. Here is what&apos;s happening with your career journey.</p>
+        </div>
+        <div className="mt-4 sm:mt-0">
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="inline-flex items-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 transition-colors"
+          >
+            <Sparkles className="-ml-1 mr-2 h-5 w-5" aria-hidden="true" />
+            Generate New Roadmap
+          </button>
+        </div>
+      </div>
+
+      {/* Stats Row */}
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 mb-8">
+        <div className="bg-white overflow-hidden shadow-sm rounded-xl border border-gray-100 hover:shadow-md transition-shadow">
+          <div className="p-5">
+            <div className="flex items-center">
+              <div className="flex-shrink-0 bg-blue-50 rounded-md p-3">
+                <Map className="h-6 w-6 text-blue-600" aria-hidden="true" />
+              </div>
+              <div className="ml-5 w-0 flex-1">
+                <dl>
+                  <dt className="text-sm font-medium text-gray-500 truncate">Total Roadmaps</dt>
+                  <dd className="text-2xl font-bold text-gray-900">{stats.roadmaps}</dd>
+                </dl>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white overflow-hidden shadow-sm rounded-xl border border-gray-100 hover:shadow-md transition-shadow">
+          <div className="p-5">
+            <div className="flex items-center">
+              <div className="flex-shrink-0 bg-indigo-50 rounded-md p-3">
+                <BookOpen className="h-6 w-6 text-indigo-600" aria-hidden="true" />
+              </div>
+              <div className="ml-5 w-0 flex-1">
+                <dl>
+                  <dt className="text-sm font-medium text-gray-500 truncate">Learning Plans</dt>
+                  <dd className="text-2xl font-bold text-gray-900">{stats.learningPlans}</dd>
+                </dl>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white overflow-hidden shadow-sm rounded-xl border border-gray-100 hover:shadow-md transition-shadow">
+          <div className="p-5">
+            <div className="flex items-center">
+              <div className="flex-shrink-0 bg-emerald-50 rounded-md p-3">
+                <Briefcase className="h-6 w-6 text-emerald-600" aria-hidden="true" />
+              </div>
+              <div className="ml-5 w-0 flex-1">
+                <dl>
+                  <dt className="text-sm font-medium text-gray-500 truncate">Active Projects</dt>
+                  <dd className="text-2xl font-bold text-gray-900">{stats.projects}</dd>
+                </dl>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content Area */}
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        {/* Latest Roadmap or Empty State */}
+        <div className="bg-white shadow-sm rounded-xl border border-gray-100 flex flex-col h-full">
+          <div className="px-6 py-5 border-b border-gray-100 flex justify-between items-center">
+            <h3 className="text-lg font-medium leading-6 text-gray-900">Current Focus</h3>
+            {latestRoadmap && (
+              <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700">
+                Active
+              </span>
+            )}
+          </div>
+          <div className="px-6 py-6 flex-1 flex flex-col">
+            {latestRoadmap ? (
+              <div className="flex flex-col h-full">
+                <div className="flex items-center space-x-3 mb-4">
+                  <Target className="h-8 w-8 text-blue-600" />
+                  <h4 className="text-xl font-bold text-gray-900">{latestRoadmap.targetRole}</h4>
+                </div>
+                <p className="text-gray-600 text-sm mb-6 flex-1">
+                  {latestRoadmap.plan?.overview?.description || "Continue working on your targeted career goals."}
+                </p>
+                <div className="mt-auto">
+                  <button
+                    disabled
+                    className="inline-flex items-center justify-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm opacity-50 cursor-not-allowed w-full transition-colors"
+                  >
+                    Continue Roadmap
+                    <ArrowRight className="ml-2 h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-8 flex flex-col items-center justify-center h-full">
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-blue-50 mb-4">
+                  <Sparkles className="h-8 w-8 text-blue-600" />
+                </div>
+                <h3 className="mt-2 text-lg font-semibold text-gray-900">No active roadmap</h3>
+                <p className="mt-2 text-sm text-gray-500 max-w-sm mx-auto mb-6">
+                  Get started by generating your first AI-powered career roadmap. We&apos;ll analyze your skills and build a personalized path.
+                </p>
+                <button
+                  type="button"
+                  className="inline-flex items-center rounded-md border border-transparent bg-blue-600 px-5 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 transition-colors"
+                  onClick={() => setIsModalOpen(true)}
+                >
+                  <Sparkles className="-ml-1 mr-2 h-5 w-5" aria-hidden="true" />
+                  Generate New Roadmap
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Quick Actions / Getting Started */}
+        <div className="bg-white shadow-sm rounded-xl border border-gray-100">
+          <div className="px-6 py-5 border-b border-gray-100">
+            <h3 className="text-lg font-medium leading-6 text-gray-900">Recommended Next Steps</h3>
+          </div>
+          <div className="p-0">
+            <ul className="divide-y divide-gray-100">
+              {stats.roadmaps === 0 && (
+                <li className="px-6 py-5 hover:bg-gray-50 transition-colors">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center">
+                      <div className="flex-shrink-0">
+                        <Map className="h-6 w-6 text-gray-400" />
+                      </div>
+                      <div className="ml-4">
+                        <p className="text-sm font-medium text-gray-900">Create your first roadmap</p>
+                        <p className="text-sm text-gray-500">Define your career goals and let AI build a path.</p>
+                      </div>
+                    </div>
+                    <button onClick={() => setIsModalOpen(true)} className="text-blue-600 hover:text-blue-800 text-sm font-medium">Start &rarr;</button>
+                  </div>
+                </li>
+              )}
+              <li className="px-6 py-5 hover:bg-gray-50 transition-colors">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center">
+                    <div className="flex-shrink-0">
+                      <Target className="h-6 w-6 text-gray-400" />
+                    </div>
+                    <div className="ml-4">
+                      <p className="text-sm font-medium text-gray-900">Take a skill assessment</p>
+                      <p className="text-sm text-gray-500">Identify your current gaps for your target role.</p>
+                    </div>
+                  </div>
+                  <Link href="/dashboard/skill-gap" className="text-blue-600 hover:text-blue-800 text-sm font-medium">Evaluate &rarr;</Link>
+                </div>
+              </li>
+              <li className="px-6 py-5 hover:bg-gray-50 transition-colors">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center">
+                    <div className="flex-shrink-0">
+                      <MessageSquare className="h-6 w-6 text-gray-400" />
+                    </div>
+                    <div className="ml-4">
+                      <p className="text-sm font-medium text-gray-900">Practice Mock Interview</p>
+                      <p className="text-sm text-gray-500">Get ready with AI-generated behavioral questions.</p>
+                    </div>
+                  </div>
+                  <Link href="/dashboard/interview-prep" className="text-blue-600 hover:text-blue-800 text-sm font-medium">Practice &rarr;</Link>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      {/* Generate Roadmap Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+          <div className="flex min-h-screen items-end justify-center px-4 pt-4 pb-20 text-center sm:block sm:p-0">
+            
+            {/* Background overlay */}
+            <div 
+              className="fixed inset-0 bg-gray-900 bg-opacity-75 transition-opacity backdrop-blur-sm" 
+              aria-hidden="true"
+              onClick={() => !isGenerating && setIsModalOpen(false)}
+            ></div>
+
+            <span className="hidden sm:inline-block sm:h-screen sm:align-middle" aria-hidden="true">&#8203;</span>
+
+            <div className="inline-block transform overflow-hidden rounded-2xl bg-white text-left align-bottom shadow-2xl transition-all sm:my-8 sm:w-full sm:max-w-lg sm:align-middle">
+              <form onSubmit={handleGenerateRoadmap}>
+                <div className="bg-white px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                  <div className="sm:flex sm:items-start">
+                    <div className="mx-auto flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-blue-100 sm:mx-0 sm:h-10 sm:w-10">
+                      <Sparkles className="h-6 w-6 text-blue-600" aria-hidden="true" />
+                    </div>
+                    <div className="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left w-full">
+                      <h3 className="text-lg font-bold leading-6 text-gray-900" id="modal-title">
+                        Generate Career Roadmap
+                      </h3>
+                      <div className="mt-2">
+                        <p className="text-sm text-gray-500">
+                          Tell the AI about your career goals and current skills. We&apos;ll generate a complete, actionable plan.
+                        </p>
+                      </div>
+
+                      {generateError && (
+                        <div className="mt-4 p-3 rounded-md bg-red-50 border border-red-200">
+                          <p className="text-sm text-red-600">{generateError}</p>
+                        </div>
+                      )}
+
+                      <div className="mt-6 space-y-4">
+                        <div>
+                          <label htmlFor="targetRole" className="block text-sm font-medium text-gray-700">
+                            Career Goal / Target Role <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            id="targetRole"
+                            required
+                            value={targetRole}
+                            onChange={(e) => setTargetRole(e.target.value)}
+                            placeholder="e.g., Senior Full Stack Engineer"
+                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm border p-2.5"
+                            disabled={isGenerating}
+                          />
+                        </div>
+
+                        <div>
+                          <label htmlFor="currentSkills" className="block text-sm font-medium text-gray-700">
+                            Current Skills <span className="text-gray-400 font-normal">(comma separated)</span>
+                          </label>
+                          <input
+                            type="text"
+                            id="currentSkills"
+                            value={currentSkills}
+                            onChange={(e) => setCurrentSkills(e.target.value)}
+                            placeholder="e.g., React, Node.js, Python"
+                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm border p-2.5"
+                            disabled={isGenerating}
+                          />
+                        </div>
+
+                        <div>
+                          <label htmlFor="experienceLevel" className="block text-sm font-medium text-gray-700">
+                            Experience Level
+                          </label>
+                          <select
+                            id="experienceLevel"
+                            value={experienceLevel}
+                            onChange={(e) => setExperienceLevel(e.target.value)}
+                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm border p-2.5 bg-white"
+                            disabled={isGenerating}
+                          >
+                            <option value="Beginner">Beginner (0-1 years)</option>
+                            <option value="Junior">Junior (1-3 years)</option>
+                            <option value="Mid-Level">Mid-Level (3-5 years)</option>
+                            <option value="Senior">Senior (5+ years)</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-gray-50 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6">
+                  <button
+                    type="submit"
+                    disabled={isGenerating}
+                    className="inline-flex w-full justify-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-base font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 sm:ml-3 sm:w-auto sm:text-sm disabled:opacity-70 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin mr-2"></div>
+                        Generating...
+                      </>
+                    ) : (
+                      "Generate Roadmap"
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsModalOpen(false)}
+                    disabled={isGenerating}
+                    className="mt-3 inline-flex w-full justify-center rounded-md border border-gray-300 bg-white px-4 py-2 text-base font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
